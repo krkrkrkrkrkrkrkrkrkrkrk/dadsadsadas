@@ -1,0 +1,170 @@
+-- ShadowAuth Loader v9.0 - Luraph Protected
+-- Anti-crack, anti-hook, anti-debug
+
+if not LPH_OBFUSCATED then
+  function LPH_ENCSTR(s) return s end
+  function LPH_JIT(f) return f end
+  function LPH_JIT_MAX(f) return f end
+  function LPH_NO_VIRTUALIZE(f) return f end
+  function LPH_NO_UPVALUES(f) return f end
+  function LPH_CRASH() error("[SA] Security violation") end
+  LPH_OBFUSCATED = false
+end
+
+-- Encrypted config
+local cfg = {
+  api = LPH_ENCSTR("https://ikpuyuycpbgbfpwlagnm.supabase.co"),
+  key = LPH_ENCSTR("sb_publishable_iVw6t-W9nhY0rGpJLjcWmw_Tm9FoRvR"),
+  sid = LPH_ENCSTR("2ac7887a-d059-4d8b-8224-40c1392c1f3d"),
+  ssk = LPH_ENCSTR("61uk8o7dc8c97eab1242e1"),
+  ep = LPH_ENCSTR("/functions/v1/validate-key-v2"),
+  sig = LPH_ENCSTR("SA-v9-LPH"),
+  ver = LPH_ENCSTR("9.0")
+}
+
+-- Anti-hook protection
+local function get_request()
+  local fns = {request, http_request, syn and syn.request, http and http.request}
+  for _, fn in ipairs(fns) do
+    if fn then
+      if isfunctionhooked and isfunctionhooked(fn) then
+        if restorefunction then restorefunction(fn) end
+        if isfunctionhooked(fn) then LPH_CRASH() return nil end
+      end
+      return fn
+    end
+  end
+  return nil
+end
+
+-- Logging with encrypted strings
+local function log(m) print(LPH_ENCSTR("[") .. os.date(LPH_ENCSTR("%H:%M:%S")) .. LPH_ENCSTR("] ") .. tostring(m)) end
+local function err(m) warn(LPH_ENCSTR("[SA] ") .. tostring(m)) end
+
+-- Get HWID (protected)
+local get_hwid = LPH_NO_UPVALUES(function()
+  local fns = {gethwid, get_hwid, getexecutorhwid}
+  for _, fn in ipairs(fns) do
+    if fn then local ok, r = pcall(fn) if ok and r then return r end end
+  end
+  local P = game:GetService(LPH_ENCSTR("Players")).LocalPlayer
+  return LPH_ENCSTR("FP_") .. game.PlaceId .. LPH_ENCSTR("_") .. P.UserId
+end)
+
+-- Get executor
+local get_exec = LPH_NO_UPVALUES(function()
+  if identifyexecutor then local ok, n = pcall(identifyexecutor) if ok then return n end end
+  return LPH_ENCSTR("unknown")
+end)
+
+-- Base64 decode (JIT optimized)
+local b64dec = LPH_JIT(function(d)
+  local b = LPH_ENCSTR('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/')
+  d = d:gsub('[^' .. b .. '=]', '')
+  return (d:gsub('.', function(x)
+    if x == '=' then return '' end
+    local r, f = '', (b:find(x) - 1)
+    for i = 6, 1, -1 do r = r .. (f % 2^i - f % 2^(i-1) > 0 and '1' or '0') end
+    return r
+  end):gsub('%d%d%d?%d?%d?%d?%d?%d?', function(x)
+    if #x ~= 8 then return '' end
+    local c = 0
+    for i = 1, 8 do c = c + (x:sub(i,i) == '1' and 2^(8-i) or 0) end
+    return string.char(c)
+  end))
+end)
+
+-- XOR decrypt (JIT optimized)
+local xordec = LPH_JIT(function(e, k)
+  local d = b64dec(e)
+  local r = {}
+  for i = 1, #d do
+    local kb = string.byte(k, ((i-1) % #k) + 1)
+    local pb = ((i-1) * 7 + 13) % 256
+    r[#r+1] = string.char(bit32.bxor(bit32.bxor(string.byte(d, i), kb), pb))
+  end
+  return table.concat(r)
+end)
+
+-- Derive key (JIT optimized)
+local derive = LPH_JIT(function(salt, hw, sk, ts)
+  local c = salt .. hw .. sk .. tostring(ts)
+  local h = 0
+  for i = 1, #c do h = bit32.bxor(h * 31, string.byte(c, i)) h = h % 2147483647 end
+  local k = ""
+  local s = h
+  for i = 1, 32 do s = bit32.bxor(s * 1103515245 + 12345, s) k = k .. string.char((s % 95) + 32) end
+  return k
+end)
+
+-- Main loader (maximum protection)
+local main = LPH_JIT_MAX(function()
+  local H = game:GetService(LPH_ENCSTR("HttpService"))
+  local P = game:GetService(LPH_ENCSTR("Players")).LocalPlayer
+  
+  local K = script_key or (getgenv and getgenv().script_key)
+  if not K or #tostring(K) < 5 then err(LPH_ENCSTR("no key")) return end
+  
+  log(LPH_ENCSTR("validating..."))
+  
+  local R = get_request()
+  if not R then err(LPH_ENCSTR("no http")) return end
+  
+  local hw = get_hwid()
+  local ex = get_exec()
+  local ts = os.time()
+  
+  local body = H:JSONEncode({
+    key = K, script_id = cfg.sid, hwid = hw,
+    roblox_username = P.Name, roblox_user_id = tostring(P.UserId),
+    executor = ex, session_key = cfg.ssk, timestamp = ts, loader_version = cfg.ver
+  })
+  
+  local ok, res = pcall(function()
+    return R({
+      Url = cfg.api .. cfg.ep,
+      Method = LPH_ENCSTR("POST"),
+      Headers = {
+        [LPH_ENCSTR("Content-Type")] = LPH_ENCSTR("application/json"),
+        [LPH_ENCSTR("apikey")] = cfg.key,
+        [LPH_ENCSTR("authorization")] = LPH_ENCSTR("Bearer ") .. cfg.key,
+        [LPH_ENCSTR("x-shadow-sig")] = cfg.sig
+      },
+      Body = body
+    })
+  end)
+  
+  if not ok or not res then err(LPH_ENCSTR("connection failed")) return end
+  
+  local D
+  pcall(function() D = H:JSONDecode(res.Body) end)
+  if not D then err(LPH_ENCSTR("invalid response")) return end
+  
+  if D.banned then err(LPH_ENCSTR("banned")) LPH_CRASH() return end
+  if not D.valid then err(D.message or LPH_ENCSTR("invalid key")) return end
+  if not D.script then err(LPH_ENCSTR("no script")) return end
+  
+  log(LPH_ENCSTR("decrypting..."))
+  
+  local dk = derive(D.salt or "", hw, cfg.ssk, D.timestamp or ts)
+  local code = xordec(D.script, dk)
+  
+  if not code or #code < 10 then err(LPH_ENCSTR("decrypt failed")) return end
+  
+  log(LPH_ENCSTR("compiling..."))
+  
+  _G.__SA = true
+  _G.__SA_V = cfg.ver
+  
+  local fn, ce = loadstring(code)
+  if fn then
+    local s, e = pcall(fn)
+    if s then log(LPH_ENCSTR("success"))
+    elseif tostring(e):find(LPH_ENCSTR("yield")) then log(LPH_ENCSTR("launched"))
+    else err(LPH_ENCSTR("err: ") .. tostring(e):sub(1,40)) end
+  else err(LPH_ENCSTR("compile: ") .. tostring(ce):sub(1,40)) end
+  
+  log(LPH_ENCSTR("done"))
+end)
+
+main()
